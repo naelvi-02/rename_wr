@@ -89,6 +89,11 @@ export default function App() {
   const [totalDb, setTotalDb] = useState(0);
   const [lastUpdated, setLastUpdated] = useState("");
   const [syncing, setSyncing] = useState(false);
+  // lastUpdated mentah (ISO) untuk perbandingan yang akurat: label tampil
+  // hanya presisi menit, jadi rebuild yang selesai dalam menit yang sama
+  // tidak terdeteksi kalau membandingkan label.
+  const lastUpdatedRawRef = useRef("");
+  const syncingRef = useRef(false);
 
   // ===== Mode Grup =====
   const [groupMode, setGroupMode] = useState(false);
@@ -126,6 +131,7 @@ export default function App() {
       setDatabase(data.items || {});
       setTotalDb(data.total || 0);
       if (data.lastUpdated) {
+        lastUpdatedRawRef.current = data.lastUpdated;
         const d = new Date(data.lastUpdated);
         setLastUpdated(
           d.toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })
@@ -141,47 +147,72 @@ export default function App() {
     inputRef.current?.focus();
   }, []);
 
+  // Halaman yang dibuka dari pagi tidak lagi pegang data basi seharian:
+  // tiap 60 detik cek /status yang ringan; kalau ada database baru, muat
+  // ulang diam-diam (tanpa mengganggu scan yang sedang berjalan).
+  useEffect(() => {
+    const id = setInterval(async () => {
+      try {
+        if (syncingRef.current) return;
+        const res = await fetch("/rename/api/status?" + Date.now());
+        if (!res.ok) return;
+        const s = await res.json();
+        if (
+          s.lastUpdated &&
+          lastUpdatedRawRef.current &&
+          s.lastUpdated !== lastUpdatedRawRef.current
+        ) {
+          await loadData();
+        }
+      } catch {
+        // Status gagal sesaat bukan alasan mengganggu scan.
+      }
+    }, 60000);
+    return () => clearInterval(id);
+  }, []);
+
   const handleSync = async () => {
     setSyncing(true);
+    syncingRef.current = true;
     try {
       const res = await fetch("/rename/api/sync", { method: "POST" });
       if (!res.ok) {
         alert("Sync API returned an error.");
         return;
       }
-      // Poll until lastUpdated changes (or timeout ~90s)
-      const prevUpdated = lastUpdated;
-      let ok = false;
-      for (let i = 0; i < 18; i++) {
+      // Tunggu sampai /status melaporkan lastUpdated yang baru (rebuild
+      // butuh ~3 menit). JANGAN klaim selesai sebelum itu: polling lama
+      // berhenti setelah ~15 detik dan menampilkan "Sync selesai" padahal
+      // file lama masih yang kepakai — itu penyebab barcode baru
+      // "tidak ditemukan" pada 19 Nov 2026. Polling /status yang ringan
+      // (bukan download ulang JSON 10MB tiap poll).
+      const prevUpdated = lastUpdatedRawRef.current;
+      let done = false;
+      for (let i = 0; i < 72; i++) {
         await new Promise((r) => setTimeout(r, 5000));
-        await loadData();
-        // loadData updates state async; re-fetch to compare timestamp
-        const check = await fetch("/rename/perhiasan.json?" + Date.now());
-        const data = await check.json();
-        if (data.lastUpdated) {
-          const label = new Date(data.lastUpdated).toLocaleString("id-ID", {
-            dateStyle: "medium",
-            timeStyle: "short",
-          });
-          if (label !== prevUpdated || i >= 2) {
-            setDatabase(data.items || {});
-            setTotalDb(data.total || 0);
-            setLastUpdated(label);
-            ok = true;
+        try {
+          const sRes = await fetch("/rename/api/status?" + Date.now());
+          const s = await sRes.json();
+          if (s.lastUpdated && s.lastUpdated !== prevUpdated) {
+            await loadData();
+            done = true;
             break;
           }
+        } catch {
+          // Status gagal sesaat: coba lagi di poll berikutnya.
         }
       }
       alert(
-        ok
+        done
           ? "Sync selesai. Database diperbarui tanpa refresh halaman."
-          : "Sync dipicu. Kalau data masih lama, tunggu sebentar lalu klik Sync lagi."
+          : "Sync masih berjalan di background (lebih dari 6 menit). Halaman ini akan memuat database baru sendiri begitu selesai, atau klik Sync lagi nanti."
       );
     } catch (e) {
       console.error(e);
       alert("Gagal panggil API sync.");
     } finally {
       setSyncing(false);
+      syncingRef.current = false;
     }
   };
 

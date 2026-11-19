@@ -8,6 +8,39 @@ const OUTPUT_PATH = process.env.VPS_DEPLOY === 'true'
   ? '/var/www/wr.naelvi.com/html/rename/perhiasan.json'
   : path.join(process.cwd(), 'public/perhiasan.json');
 
+// Satu rebuild dalam satu waktu, lintas proses (tombol Sync vs cron 15 menit).
+// Lock berisi PID pemilik; lock basi (PID mati / umur > 10 menit) dihapus
+// supaya satu proses yang mati/crash tidak memblokir sync selamanya.
+const LOCK_PATH = '/tmp/rename-sync.lock';
+const LOCK_STALE_MS = 10 * 60 * 1000;
+
+function acquireLock() {
+  try {
+    const fd = fs.openSync(LOCK_PATH, 'wx');
+    fs.writeFileSync(fd, String(process.pid));
+    fs.closeSync(fd);
+    return true;
+  } catch {
+    try {
+      const pid = Number(fs.readFileSync(LOCK_PATH, 'utf8').trim());
+      const stale = Date.now() - fs.statSync(LOCK_PATH).mtimeMs > LOCK_STALE_MS;
+      let alive = false;
+      if (Number.isInteger(pid) && pid > 0) {
+        try { process.kill(pid, 0); alive = true; } catch { alive = false; }
+      }
+      if (!alive || stale) {
+        fs.unlinkSync(LOCK_PATH);
+        return acquireLock();
+      }
+    } catch { /* lock tak bisa dibaca/dihapus: anggap masih terkunci */ }
+    return false;
+  }
+}
+
+function releaseLock() {
+  try { fs.unlinkSync(LOCK_PATH); } catch {}
+}
+
 // Standard retail barcode lengths (EAN-8, UPC-A, EAN-13).
 const VALID_BARCODE_LENGTHS = new Set([8, 12, 13]);
 
@@ -228,25 +261,32 @@ function processSheet(rows, database, sheetName) {
 }
 
 async function syncData() {
-  console.log('Downloading Google Sheets JSON Data...');
-  const jsonSheets = await downloadJSON(SHEET_URL);
-
-  const database = {};
-
-  for (const sheetName of Object.keys(jsonSheets)) {
-    processSheet(jsonSheets[sheetName], database, sheetName);
+  if (!acquireLock()) {
+    console.log('Sync already running in another process, skipping.');
+    return;
   }
+  try {
+    console.log('Downloading Google Sheets JSON Data...');
+    const jsonSheets = await downloadJSON(SHEET_URL);
 
-  const finalOutput = {
-    lastUpdated: new Date().toISOString(),
-    total: Object.keys(database).length,
-    items: database
-  };
+    const database = {};
 
-  fs.mkdirSync(path.dirname(OUTPUT_PATH), { recursive: true });
-  fs.writeFileSync(OUTPUT_PATH, JSON.stringify(finalOutput, null, 2));
-  console.log(`Sync complete! Saved ${finalOutput.total} items to ${OUTPUT_PATH}`);
-  process.exit(0);
+    for (const sheetName of Object.keys(jsonSheets)) {
+      processSheet(jsonSheets[sheetName], database, sheetName);
+    }
+
+    const finalOutput = {
+      lastUpdated: new Date().toISOString(),
+      total: Object.keys(database).length,
+      items: database
+    };
+
+    fs.mkdirSync(path.dirname(OUTPUT_PATH), { recursive: true });
+    fs.writeFileSync(OUTPUT_PATH, JSON.stringify(finalOutput, null, 2));
+    console.log(`Sync complete! Saved ${finalOutput.total} items to ${OUTPUT_PATH}`);
+  } finally {
+    releaseLock();
+  }
 }
 
 function isMainModule() {
