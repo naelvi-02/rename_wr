@@ -297,10 +297,17 @@ function isMainModule() {
 }
 
 if (isMainModule()) {
-  syncData().catch((error) => {
-    console.error('Sync failed:', error);
-    process.exitCode = 1;
-  });
+  // Keluar paksa setelah selesai: tanpa ini proses kadang tidak mati-mati
+  // (socket https sisa download menahan event loop) padahal file sudah
+  // tertulis — server lalu mengira sync masih jalan selamanya dan menolak
+  // semua sync berikutnya. Lock sudah dilepas di finally syncData(),
+  // jadi exit di sini aman.
+  syncData()
+    .then(() => process.exit(0))
+    .catch((error) => {
+      console.error('Sync failed:', error);
+      process.exit(1);
+    });
 }
 
 export {
