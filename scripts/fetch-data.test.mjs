@@ -168,7 +168,7 @@ check('processSheet omits berat when absent', () => {
   const db = {};
   processSheet(rows, db);
   const item = db['8999000000010'];
-  assert.strictEqual(item.generatedName, 'GELANG A 8999000000010 18 MP 2');
+  assert.strictEqual(item.generatedName, '8999000000010 GELANG A 18 MP 2');
 });
 
 // --- Judul marketplace jadi awalan nama file (11 Des 2026) ---
@@ -179,7 +179,7 @@ check('header detection finds judul marketplace column', () => {
   assert.strictEqual(cols.nama, 0, 'NAMA VARIASI must not steal the nama column');
 });
 
-check('buildGeneratedName order: judul - barcode - kadar - nampan - gramasi', () => {
+check('buildGeneratedName order: barcode - judul tanpa brand - kadar - nampan - gramasi', () => {
   const name = buildGeneratedName({
     judulMarketplace: 'WAHYU REDJO - GELANG EMAS LOTUS 6K MODEL FANCY (NON PMR)',
     namaBarang: 'GELANG FANCY',
@@ -188,7 +188,19 @@ check('buildGeneratedName order: judul - barcode - kadar - nampan - gramasi', ()
     nampan: 'VT 23',
     berat: '1.55'
   });
-  assert.strictEqual(name, 'WAHYU REDJO - GELANG EMAS LOTUS 6K MODEL FANCY (NON PMR) 34763642 6K VT 23 1.55');
+  assert.strictEqual(name, '34763642 GELANG EMAS LOTUS 6K MODEL FANCY (NON PMR) 6K VT 23 1.55');
+});
+
+check('buildGeneratedName keeps judul without brand prefix intact', () => {
+  const name = buildGeneratedName({
+    judulMarketplace: 'GELANG EMAS LOTUS 6K MODEL FANCY (NON PMR)',
+    namaBarang: 'GELANG FANCY',
+    barcode: '34763642',
+    kadar: '6K',
+    nampan: 'VT 23',
+    berat: '1.55'
+  });
+  assert.strictEqual(name, '34763642 GELANG EMAS LOTUS 6K MODEL FANCY (NON PMR) 6K VT 23 1.55');
 });
 
 check('buildGeneratedName falls back to nama barang when judul empty', () => {
@@ -200,7 +212,19 @@ check('buildGeneratedName falls back to nama barang when judul empty', () => {
     nampan: 'MP 16',
     berat: '1.08'
   });
-  assert.strictEqual(name, 'CINCIN ISYANA MATA 34428492 8K MP 16 1.08');
+  assert.strictEqual(name, '34428492 CINCIN ISYANA MATA 8K MP 16 1.08');
+});
+
+check('buildGeneratedName falls back to nama when judul is brand only', () => {
+  const name = buildGeneratedName({
+    judulMarketplace: 'WAHYU REDJO -',
+    namaBarang: 'GELANG FANCY',
+    barcode: '34763642',
+    kadar: '6K',
+    nampan: 'VT 23',
+    berat: '1.55'
+  });
+  assert.strictEqual(name, '34763642 GELANG FANCY 6K VT 23 1.55');
 });
 
 check('processSheet uses judul per-row, never carries it to the next row', () => {
@@ -214,12 +238,12 @@ check('processSheet uses judul per-row, never carries it to the next row', () =>
   assert.strictEqual(db['34763642'].judulMarketplace, 'WAHYU REDJO - GELANG FANCY (NON PMR)');
   assert.strictEqual(
     db['34763642'].generatedName,
-    'WAHYU REDJO - GELANG FANCY (NON PMR) 34763642 6K VT 23 1.55'
+    '34763642 GELANG FANCY (NON PMR) 6K VT 23 1.55'
   );
   assert.strictEqual(db['34763576'].judulMarketplace, '');
   assert.strictEqual(
     db['34763576'].generatedName,
-    'GELANG POLOS 34763576 6K VT 23 1.54',
+    '34763576 GELANG POLOS 6K VT 23 1.54',
     'empty judul falls back to nama, not the previous row judul'
   );
 });

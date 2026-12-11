@@ -151,16 +151,20 @@ function sanitizeFilename(name) {
 }
 
 // Urutan nama file (keputusan owner 11 Des 2026):
-// judul marketplace - barcode - kadar - nampan - gramasi.
-// Judul yang belum diisi di Sheet jatuh ke nama barang supaya file
-// tetap teridentifikasi, bukan mulai dari barcode saja.
+// barcode - judul marketplace tanpa awalan "WAHYU REDJO -" - kadar -
+// nampan - gramasi. Contoh: "34763642 GELANG EMAS LOTUS 6K ... 6K VT 23 1.55".
+// Judul yang belum diisi di Sheet jatuh ke nama barang (barcode tetap
+// di depan) supaya formatnya konsisten untuk semua item.
 // Dipakai bersama oleh full sync (processSheet) dan webhook
 // (sync-server.js) supaya formatnya tidak pernah beda jalur.
+function stripBrandPrefix(judul) {
+  return judul.replace(/^wahyu\s+redjo\s*(-\s*)?/i, '').trim();
+}
+
 function buildGeneratedName(item) {
-  const namaDepan = normalizeValue(item.judulMarketplace)
-    || normalizeValue(item.namaBarang)
-    || 'ITEM';
-  const parts = [namaDepan, normalizeValue(item.barcode)];
+  const judul = stripBrandPrefix(normalizeValue(item.judulMarketplace));
+  const namaDepan = judul || normalizeValue(item.namaBarang) || 'ITEM';
+  const parts = [normalizeValue(item.barcode), namaDepan];
   if (normalizeValue(item.kadar)) parts.push(normalizeValue(item.kadar));
   if (normalizeValue(item.nampan)) parts.push(normalizeValue(item.nampan));
   if (normalizeValue(item.berat)) parts.push(normalizeValue(item.berat));

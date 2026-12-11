@@ -103,17 +103,15 @@ const server = http.createServer((req, res) => {
           }
 
           // Webhook dari Apps Script belum tentu membawa judul
-          // marketplace. Kalau tidak ada, warisi dari data lama supaya
-          // nama file tidak balik ke format nama barang di antara
-          // full sync. Nama file selalu dihitung ulang dari judul
-          // dengan urutan yang sama seperti full sync.
+          // marketplace. Kalau tidak ada, warisi dari data lama.
+          // Nama file selalu dihitung ulang di sini dengan builder
+          // yang sama seperti full sync, supaya formatnya (barcode
+          // di depan) tidak balik ke format lama di antara full sync.
           const existing = db.items[item.barcode];
           if (!item.judulMarketplace && existing?.judulMarketplace) {
             item.judulMarketplace = existing.judulMarketplace;
           }
-          if (item.judulMarketplace) {
-            item.generatedName = buildGeneratedName(item);
-          }
+          item.generatedName = buildGeneratedName(item);
 
           db.items[item.barcode] = item;
           db.total = Object.keys(db.items).length;
