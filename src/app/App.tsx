@@ -4,6 +4,7 @@ import { useGroupMode } from "../hooks/useGroupMode";
 
 interface ProductData {
   namaBarang: string;
+  judulMarketplace?: string;
   barcode: string;
   kadar: string;
   nampan: string;
@@ -1102,6 +1103,27 @@ export default function App() {
                       {result.namaBarang || "(Tanpa Nama)"}
                     </span>
                   </div>
+
+                  {/* Judul Marketplace */}
+                  {result.judulMarketplace && (
+                    <div
+                      className="py-4"
+                      style={{ borderBottom: `1px solid ${P.pinkBorder}` }}
+                    >
+                      <span
+                        className="text-[11px] font-medium block mb-1"
+                        style={{ color: P.textSub }}
+                      >
+                        Judul Marketplace
+                      </span>
+                      <span
+                        className="text-sm font-medium leading-relaxed block"
+                        style={{ color: P.text }}
+                      >
+                        {result.judulMarketplace}
+                      </span>
+                    </div>
+                  )}
 
                   {/* Barcode */}
                   <div

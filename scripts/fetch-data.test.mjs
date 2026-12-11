@@ -3,6 +3,7 @@
 import assert from 'assert';
 import {
   sanitizeFilename,
+  buildGeneratedName,
   isValidBarcode,
   resolveColumnsFromHeader,
   resolveColumnsByPosition,
@@ -47,7 +48,7 @@ check('header detection maps columns by name', () => {
   const headerRow = ['Nama Barang', 'Barcode', 'Kadar', 'Berat/Gramasi', 'Ukuran', 'Nampan'];
   const cols = resolveColumnsFromHeader([headerRow]);
   assert.deepStrictEqual(cols, {
-    nama: 0, barcode: 1, kadar: 2, berat: 3, ukuran: 4, nampan: 5
+    nama: 0, barcode: 1, kadar: 2, berat: 3, ukuran: 4, nampan: 5, judul: null
   });
 });
 check('header detection is case/whitespace insensitive', () => {
@@ -75,12 +76,12 @@ check('header detection finds header after a title row', () => {
 // --- Position fallback ---
 check('position fallback keeps default layout', () => {
   const cols = resolveColumnsByPosition(['', '', 'nama', 'barcode', 'berat', 'ukuran', '', 'kadar', 'nampan']);
-  assert.deepStrictEqual(cols, { nama: 2, barcode: 3, berat: 4, ukuran: 5, kadar: 7, nampan: 8 });
+  assert.deepStrictEqual(cols, { nama: 2, barcode: 3, berat: 4, ukuran: 5, kadar: 7, nampan: 8, judul: null });
 });
 check('position fallback shifts when col2 is 8-digit barcode', () => {
   // Heuristic keys off row[2] containing an 8-digit barcode.
   const cols = resolveColumnsByPosition(['', 'nama', '12345678', 'berat', 'ukuran', '', 'kadar', 'nampan']);
-  assert.deepStrictEqual(cols, { nama: 1, barcode: 2, berat: 3, ukuran: 4, kadar: 6, nampan: 7 });
+  assert.deepStrictEqual(cols, { nama: 1, barcode: 2, berat: 3, ukuran: 4, kadar: 6, nampan: 7, judul: null });
 });
 
 // --- Filename sanitization ---
@@ -168,6 +169,59 @@ check('processSheet omits berat when absent', () => {
   processSheet(rows, db);
   const item = db['8999000000010'];
   assert.strictEqual(item.generatedName, 'GELANG A 8999000000010 18 MP 2');
+});
+
+// --- Judul marketplace jadi awalan nama file (11 Des 2026) ---
+check('header detection finds judul marketplace column', () => {
+  const headerRow = ['Nama Barang', 'Barcode', 'Kadar', 'Nampan', 'Berat/Gramasi', 'Ukuran', 'NAMA VARIASI', 'JUDUL MARKETPLACE'];
+  const cols = resolveColumnsFromHeader([headerRow]);
+  assert.strictEqual(cols.judul, 7);
+  assert.strictEqual(cols.nama, 0, 'NAMA VARIASI must not steal the nama column');
+});
+
+check('buildGeneratedName order: judul - barcode - kadar - nampan - gramasi', () => {
+  const name = buildGeneratedName({
+    judulMarketplace: 'WAHYU REDJO - GELANG EMAS LOTUS 6K MODEL FANCY (NON PMR)',
+    namaBarang: 'GELANG FANCY',
+    barcode: '34763642',
+    kadar: '6K',
+    nampan: 'VT 23',
+    berat: '1.55'
+  });
+  assert.strictEqual(name, 'WAHYU REDJO - GELANG EMAS LOTUS 6K MODEL FANCY (NON PMR) 34763642 6K VT 23 1.55');
+});
+
+check('buildGeneratedName falls back to nama barang when judul empty', () => {
+  const name = buildGeneratedName({
+    judulMarketplace: '',
+    namaBarang: 'CINCIN ISYANA MATA',
+    barcode: '34428492',
+    kadar: '8K',
+    nampan: 'MP 16',
+    berat: '1.08'
+  });
+  assert.strictEqual(name, 'CINCIN ISYANA MATA 34428492 8K MP 16 1.08');
+});
+
+check('processSheet uses judul per-row, never carries it to the next row', () => {
+  const rows = [
+    ['Nama Barang', 'Barcode', 'Kadar', 'Nampan', 'Berat/Gramasi', 'Ukuran', 'JUDUL MARKETPLACE'],
+    ['GELANG FANCY', '34763642', '6K', 'VT-23', '1.55', '17', 'WAHYU REDJO - GELANG FANCY (NON PMR)'],
+    ['GELANG POLOS', '34763576', '6K', 'VT-23', '1.54', '12', '']
+  ];
+  const db = {};
+  processSheet(rows, db);
+  assert.strictEqual(db['34763642'].judulMarketplace, 'WAHYU REDJO - GELANG FANCY (NON PMR)');
+  assert.strictEqual(
+    db['34763642'].generatedName,
+    'WAHYU REDJO - GELANG FANCY (NON PMR) 34763642 6K VT 23 1.55'
+  );
+  assert.strictEqual(db['34763576'].judulMarketplace, '');
+  assert.strictEqual(
+    db['34763576'].generatedName,
+    'GELANG POLOS 34763576 6K VT 23 1.54',
+    'empty judul falls back to nama, not the previous row judul'
+  );
 });
 
 // --- isNewItem ---

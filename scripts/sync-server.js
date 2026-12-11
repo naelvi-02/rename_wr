@@ -3,6 +3,7 @@ import { spawn } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
+import { buildGeneratedName } from './fetch-data.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = 3009;
@@ -100,7 +101,20 @@ const server = http.createServer((req, res) => {
           if (fs.existsSync(OUTPUT_PATH)) {
             db = JSON.parse(fs.readFileSync(OUTPUT_PATH, 'utf8'));
           }
-          
+
+          // Webhook dari Apps Script belum tentu membawa judul
+          // marketplace. Kalau tidak ada, warisi dari data lama supaya
+          // nama file tidak balik ke format nama barang di antara
+          // full sync. Nama file selalu dihitung ulang dari judul
+          // dengan urutan yang sama seperti full sync.
+          const existing = db.items[item.barcode];
+          if (!item.judulMarketplace && existing?.judulMarketplace) {
+            item.judulMarketplace = existing.judulMarketplace;
+          }
+          if (item.judulMarketplace) {
+            item.generatedName = buildGeneratedName(item);
+          }
+
           db.items[item.barcode] = item;
           db.total = Object.keys(db.items).length;
           db.lastUpdated = new Date().toISOString();

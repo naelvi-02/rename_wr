@@ -53,6 +53,7 @@ const COLUMN_KEYWORDS = {
   ukuran: ['ukuran', 'size', 'lingkar'],
   kadar: ['kadar'],
   nampan: ['nampan', 'baki', 'tray'],
+  judul: ['judul marketplace', 'judul'],
 };
 
 function normalizeValue(value) {
@@ -131,7 +132,7 @@ function resolveColumnsByPosition(row) {
     namaIdx = 1; barIdx = 2; beratIdx = 3; ukuranIdx = 4; kadarIdx = 6; nampanIdx = 7;
   }
 
-  return { nama: namaIdx, barcode: barIdx, berat: beratIdx, ukuran: ukuranIdx, kadar: kadarIdx, nampan: nampanIdx };
+  return { nama: namaIdx, barcode: barIdx, berat: beratIdx, ukuran: ukuranIdx, kadar: kadarIdx, nampan: nampanIdx, judul: null };
 }
 
 // ASCII control characters (0-31) plus DEL (127), built programmatically so no
@@ -147,6 +148,23 @@ function sanitizeFilename(name) {
     .replace(controlCharPattern, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+// Urutan nama file (keputusan owner 11 Des 2026):
+// judul marketplace - barcode - kadar - nampan - gramasi.
+// Judul yang belum diisi di Sheet jatuh ke nama barang supaya file
+// tetap teridentifikasi, bukan mulai dari barcode saja.
+// Dipakai bersama oleh full sync (processSheet) dan webhook
+// (sync-server.js) supaya formatnya tidak pernah beda jalur.
+function buildGeneratedName(item) {
+  const namaDepan = normalizeValue(item.judulMarketplace)
+    || normalizeValue(item.namaBarang)
+    || 'ITEM';
+  const parts = [namaDepan, normalizeValue(item.barcode)];
+  if (normalizeValue(item.kadar)) parts.push(normalizeValue(item.kadar));
+  if (normalizeValue(item.nampan)) parts.push(normalizeValue(item.nampan));
+  if (normalizeValue(item.berat)) parts.push(normalizeValue(item.berat));
+  return sanitizeFilename(parts.join(' '));
 }
 
 function downloadJSON(url, retries = 3) {
@@ -220,6 +238,12 @@ function processSheet(rows, database, sheetName) {
     const nampan = normalizeNampan(row[columns.nampan]);
     const berat = normalizeValue(row[columns.berat]);
     const ukuran = normalizeValue(row[columns.ukuran]);
+    // Judul marketplace dibaca per-baris, tidak diwariskan antar baris
+    // (sama seperti kadar/nampan): baris yang judulnya kosong memang
+    // belum diisi, bukan kelanjutan baris di atasnya.
+    const judulMarketplace = columns.judul != null
+      ? normalizeValue(row[columns.judul])
+      : '';
 
     // Nomor baris asli di spreadsheet (row[0] biasanya membawa index dari Apps Script).
     const sheetRow = parseInt(String(row[0] ?? ''), 10) || i + 1;
@@ -240,14 +264,18 @@ function processSheet(rows, database, sheetName) {
 
     // kadar/nampan are read per-row (never carried) to avoid contaminating
     // unrelated rows with stale values from a previous group.
-    const parts = [currentNamaBarang, barcode];
-    if (kadar) parts.push(kadar);
-    if (nampan) parts.push(nampan);
-    if (berat) parts.push(berat);
-    const generatedName = sanitizeFilename(parts.join(' '));
+    const generatedName = buildGeneratedName({
+      judulMarketplace,
+      namaBarang: currentNamaBarang,
+      barcode,
+      kadar,
+      nampan,
+      berat
+    });
 
     database[barcode] = {
       namaBarang: currentNamaBarang,
+      judulMarketplace: judulMarketplace,
       barcode: barcode,
       kadar: kadar,
       nampan: nampan,
@@ -312,6 +340,7 @@ if (isMainModule()) {
 
 export {
   sanitizeFilename,
+  buildGeneratedName,
   isValidBarcode,
   resolveColumnsFromHeader,
   resolveColumnsByPosition,
